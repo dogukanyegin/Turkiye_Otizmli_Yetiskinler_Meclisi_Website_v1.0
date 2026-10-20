@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071a33">
+  <meta name="description" content="Türkiye Otizmli Yetişkinler Meclisi — bağımsız, gönüllü sivil girişim. Doğrudan temsil, katılım ve dijital karar alma.">
+  <title>{% block title %}Türkiye Otizmli Yetişkinler Meclisi{% endblock %} · TOYM</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#icerik">Ana içeriğe geç</a>
+  <div class="topline"><div class="wrap top-inner"><span><span class="status-dot"></span> BAĞIMSIZ SİVİL GİRİŞİM</span><span>Doğrudan temsil • Erişilebilir katılım • Şeffaf kararlar</span></div></div>
+  <header class="site-header">
+    <div class="wrap nav-bar">
+      <a href="/" class="brand" aria-label="Meclis ana sayfa">
+        <img src="/static/logo.svg" alt="" width="46" height="46"><span><strong>TÜRKİYE OTİZMLİ<br>YETİŞKİNLER MECLİSİ</strong><small>Assembly of Autistic Adults of Türkiye</small></span>
+      </a>
+      <button class="menu-toggle" type="button" aria-label="Menüyü aç" aria-expanded="false" aria-controls="navigation"><span></span><span></span><span></span></button>
+      <nav id="navigation" class="nav-links" aria-label="Ana menü">
+        <a href="/about" {% if current_path=='/about' %}aria-current="page"{% endif %}>Hakkımızda</a>
+        <a href="/elections" {% if current_path.startswith('/elections') %}aria-current="page"{% endif %}>Seçimler</a>
+        <a href="/decisions" {% if current_path.startswith('/decisions') %}aria-current="page"{% endif %}>Kararlar</a>
+        <a href="/journal" {% if current_path.startswith('/journal') %}aria-current="page"{% endif %}>Haberler</a>
+        {% if member %}<a class="nav-cta" href="/dashboard">Üye panelim <span aria-hidden="true">↗</span></a>
+        {% else %}<a class="nav-cta" href="/join">Katılım başvurusu <span aria-hidden="true">↗</span></a>{% endif %}
+      </nav>
+    </div>
+  </header>
+  <main id="icerik">{% block content %}{% endblock %}</main>
+  <footer class="footer"><div class="wrap footer-layout">
+    <div><div class="footer-mark"><img src="/static/logo.svg" alt="" width="38" height="38"><b>Türkiye Otizmli Yetişkinler Meclisi</b></div><p>Otizmli yetişkinler için bağımsız temsil, gönüllü katılım ve demokratik karar alma girişimi.</p><p class="fine">Henüz resmî dernek veya kamu kurumu değildir. Sitedeki seçimler yalnızca girişimin iç örgütsel süreçleri içindir.</p></div>
+    <div><b>Kurumsal</b><a href="/about">Hakkımızda</a><a href="/charter">Temel ilkeler</a><a href="/journal">Haberler</a><a href="/contact">İletişim</a></div>
+    <div><b>Katılım</b><a href="/elections">Dijital seçimler</a><a href="/decisions">Karar sistemi</a><a href="/verify-vote">Oy makbuzu kontrolü</a><a href="/login">Üye girişi</a></div>
+    <div><b>Güven</b><a href="/security">Oylama güvenliği</a><a href="/privacy">Gizlilik</a><span class="fine">Çerez: yalnızca gerekli oturum ve CSRF güvenliği</span></div>
+  </div><div class="wrap footer-bottom"><span>© {{year}} Türkiye Otizmli Yetişkinler Meclisi</span><span>Birlikte, bağımsız ve eşit.</span></div></footer>
+</body>
+</html>

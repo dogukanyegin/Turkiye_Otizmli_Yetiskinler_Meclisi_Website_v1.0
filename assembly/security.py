@@ -1,0 +1,89 @@
+"""Server-held sessions, CSRF, Argon2id hashing and request throttling."""
+import hashlib
+import base64
+import struct
+import hmac
+import os
+import secrets
+import time
+from datetime import datetime,timedelta,timezone
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError,VerificationError
+from fastapi import HTTPException
+from starlette.responses import Response
+from .db import iso_now
+
+HASHER=PasswordHasher(time_cost=3,memory_cost=65536,parallelism=2)
+COOKIE='meclis_session'
+CSRF_COOKIE='meclis_form_token'
+
+def hash_token(raw): return hashlib.sha256(raw.encode()).hexdigest()
+
+def hash_password(raw): return HASHER.hash(raw)
+
+def verify_password(stored,raw):
+    try: return HASHER.verify(stored,raw)
+    except (VerifyMismatchError, VerificationError, ValueError): return False
+
+def login_session(db,member_id,secure,hours=12):
+    raw=secrets.token_urlsafe(32)
+    csrf=secrets.token_urlsafe(32)
+    until=(datetime.now(timezone.utc)+timedelta(hours=hours)).isoformat(timespec='seconds')
+    db.execute('INSERT INTO sessions(token_hash,member_id,csrf,expires_at,created_at) VALUES (?,?,?,?,?)',
+               (hash_token(raw),member_id,csrf,until,iso_now()))
+    return raw
+
+def logout_session(db,raw):
+    if raw: db.execute('DELETE FROM sessions WHERE token_hash=?',(hash_token(raw),))
+
+def session_member(db,raw):
+    if not raw: return None,None
+    row=db.execute('''SELECT s.csrf, m.* FROM sessions s JOIN members m ON m.id=s.member_id
+        WHERE s.token_hash=? AND s.expires_at>? AND m.status IN ('active','pending')''',
+        (hash_token(raw),iso_now())).fetchone()
+    return (dict(row),row['csrf']) if row else (None,None)
+
+def throttle(store,label,limit=12,period=300):
+    # shared database counters across web worker processes
+    bucket=int(time.time()//period)
+    with store.tx(write=True) as db:
+        db.execute('INSERT INTO rate_limit(label,bucket,count) VALUES (?,?,1) ON CONFLICT(label,bucket) DO UPDATE SET count=count+1',
+                   (hash_token(label),bucket))
+        count=db.execute('SELECT count FROM rate_limit WHERE label=? AND bucket=?',(hash_token(label),bucket)).fetchone()['count']
+        # old buckets removed opportunistically
+        if secrets.randbelow(70)==0: db.execute('DELETE FROM rate_limit WHERE bucket<?',(bucket-10,))
+    if count>limit: raise HTTPException(status_code=429,detail='Çok fazla deneme. Lütfen biraz sonra yeniden deneyin.')
+
+def set_auth_cookie(response,raw,secure,maxage):
+    response.set_cookie(COOKIE,raw,httponly=True,secure=secure,samesite='lax',max_age=maxage,path='/')
+
+def clear_auth_cookie(response): response.delete_cookie(COOKIE,path='/')
+
+def valid_csrf(expected,received):
+    return bool(expected and received and hmac.compare_digest(str(expected),str(received)))
+
+# Time-based One-Time Password (RFC 6238), encrypted at rest.
+def encrypt_totp(secret,app_secret):
+    from cryptography.fernet import Fernet
+    key=base64.urlsafe_b64encode(hashlib.sha256(app_secret.encode()).digest())
+    return Fernet(key).encrypt(secret.encode()).decode()
+
+def decrypt_totp(cipher,app_secret):
+    from cryptography.fernet import Fernet,InvalidToken
+    key=base64.urlsafe_b64encode(hashlib.sha256(app_secret.encode()).digest())
+    try:return Fernet(key).decrypt(cipher.encode()).decode()
+    except (InvalidToken,ValueError):return None
+
+def totp_code(secret,step):
+    key=base64.b32decode(secret,casefold=True)
+    mac=hmac.new(key,struct.pack('>Q',step),hashlib.sha1).digest()
+    offset=mac[-1]&15
+    number=(int.from_bytes(mac[offset:offset+4],'big')&0x7fffffff)%1000000
+    return f'{number:06d}'
+
+def totp_verify(secret,code,last_step=-1):
+    if not (len(code)==6 and code.isdigit()):return None
+    current=int(time.time()//30)
+    for step in (current-1,current,current+1):
+        if step>last_step and hmac.compare_digest(totp_code(secret,step),code):return step
+    return None
