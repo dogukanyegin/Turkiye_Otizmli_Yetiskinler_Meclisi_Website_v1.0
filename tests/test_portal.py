@@ -249,3 +249,49 @@ def test_csv_only_after_closing(portal):
     assert 'text/csv' in r.headers['content-type']
     assert 'Kabul' in r.text and 'Ret' in r.text
     assert 'member@example.org' not in r.text
+
+
+def test_versioned_totp_encryption():
+    import base64
+    import hashlib
+    from cryptography.fernet import Fernet
+    from assembly.security import encrypt_totp, decrypt_totp
+    secret='JBSWY3DPEHPK3PXP'
+    key='test-only-application-secret'
+    first=encrypt_totp(secret,key)
+    second=encrypt_totp(secret,key)
+    assert first.startswith('v2:')
+    assert first!=second
+    assert decrypt_totp(first,key)==secret
+    assert decrypt_totp(first,'wrong-key') is None
+    raw=bytearray(base64.urlsafe_b64decode(first[3:]))
+    raw[-1]^=1
+    assert decrypt_totp('v2:'+base64.urlsafe_b64encode(raw).decode(),key) is None
+    assert decrypt_totp('v2:invalid',key) is None
+    legacy=Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest())).encrypt(secret.encode()).decode()
+    assert decrypt_totp(legacy,key)==secret
+
+
+def test_totp_storage_migration():
+    import sqlite3
+    import base64
+    import hashlib
+    from cryptography.fernet import Fernet
+    from assembly.security import encrypt_totp, decrypt_totp, migrate_totp_storage
+    key='test-only-application-secret'
+    secret='JBSWY3DPEHPK3PXP'
+    legacy=Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest())).encrypt(secret.encode()).decode()
+    db=sqlite3.connect(':memory:')
+    try:
+        db.execute('CREATE TABLE members(id INTEGER PRIMARY KEY,totp_secret TEXT,last_totp_step INTEGER)')
+        db.executemany('INSERT INTO members VALUES (?,?,?)',[(1,legacy,17),(2,'invalid',18),(3,encrypt_totp(secret,key),19)])
+        with pytest.raises(ValueError):
+            migrate_totp_storage(db,key)
+        assert db.execute('SELECT totp_secret FROM members WHERE id=1').fetchone()[0]==legacy
+        db.execute('DELETE FROM members WHERE id=2')
+        assert migrate_totp_storage(db,key)==1
+        assert migrate_totp_storage(db,key)==0
+        value,step=db.execute('SELECT totp_secret,last_totp_step FROM members WHERE id=1').fetchone()
+        assert value.startswith('v2:') and decrypt_totp(value,key)==secret and step==17
+    finally:
+        db.close()

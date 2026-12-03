@@ -63,16 +63,45 @@ def valid_csrf(expected,received):
     return bool(expected and received and hmac.compare_digest(str(expected),str(received)))
 
 # Time-based One-Time Password (RFC 6238), encrypted at rest.
+# Versioned AES-256-GCM storage; legacy Fernet records remain readable.
+_TOTP_AAD=b'assembly:totp:v2'
+
+def _totp_key(app_secret):
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    from cryptography.hazmat.primitives import hashes
+    return HKDF(algorithm=hashes.SHA256(),length=32,salt=None,
+                info=_TOTP_AAD).derive(app_secret.encode())
+
 def encrypt_totp(secret,app_secret):
-    from cryptography.fernet import Fernet
-    key=base64.urlsafe_b64encode(hashlib.sha256(app_secret.encode()).digest())
-    return Fernet(key).encrypt(secret.encode()).decode()
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    nonce=os.urandom(12)
+    data=AESGCM(_totp_key(app_secret)).encrypt(nonce,secret.encode(),_TOTP_AAD)
+    return 'v2:'+base64.urlsafe_b64encode(nonce+data).decode()
 
 def decrypt_totp(cipher,app_secret):
     from cryptography.fernet import Fernet,InvalidToken
-    key=base64.urlsafe_b64encode(hashlib.sha256(app_secret.encode()).digest())
-    try:return Fernet(key).decrypt(cipher.encode()).decode()
-    except (InvalidToken,ValueError):return None
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.exceptions import InvalidTag
+    try:
+        if cipher.startswith('v2:'):
+            data=base64.b64decode(cipher[3:],altchars=b'-_',validate=True)
+            if len(data)<28:return None
+            return AESGCM(_totp_key(app_secret)).decrypt(data[:12],data[12:],_TOTP_AAD).decode()
+        key=base64.urlsafe_b64encode(hashlib.sha256(app_secret.encode()).digest())
+        return Fernet(key).decrypt(cipher.encode()).decode()
+    except (InvalidToken,InvalidTag,ValueError):return None
+
+def migrate_totp_storage(db,app_secret):
+    """Convert all legacy TOTP records inside the caller's write transaction."""
+    rows=db.execute("SELECT id,totp_secret FROM members WHERE totp_secret IS NOT NULL AND totp_secret NOT LIKE 'v2:%'").fetchall()
+    updates=[]
+    for member_id,cipher in rows:
+        secret=decrypt_totp(cipher,app_secret)
+        if not secret:
+            raise ValueError('Unable to decrypt every legacy TOTP record; migration aborted.')
+        updates.append((encrypt_totp(secret,app_secret),member_id))
+    db.executemany('UPDATE members SET totp_secret=? WHERE id=?',updates)
+    return len(updates)
 
 def totp_code(secret,step):
     key=base64.b32decode(secret,casefold=True)
