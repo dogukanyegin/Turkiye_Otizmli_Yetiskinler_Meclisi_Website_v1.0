@@ -103,6 +103,21 @@ def migrate_totp_storage(db,app_secret):
     db.executemany('UPDATE members SET totp_secret=? WHERE id=?',updates)
     return len(updates)
 
+def rotate_totp_storage(db,old_secret,new_secret):
+    """Re-encrypt all TOTP records and invalidate sessions in one write transaction."""
+    if not old_secret or len(new_secret)<36 or old_secret==new_secret or new_secret.startswith('REPLACE_'):
+        raise ValueError('A fresh high-entropy application secret is required.')
+    rows=db.execute("SELECT id,totp_secret FROM members WHERE totp_secret IS NOT NULL").fetchall()
+    updates=[]
+    for member_id,cipher in rows:
+        secret=decrypt_totp(cipher,old_secret)
+        if not secret:
+            raise ValueError('Unable to decrypt every TOTP record; rotation aborted.')
+        updates.append((encrypt_totp(secret,new_secret),member_id))
+    db.executemany('UPDATE members SET totp_secret=? WHERE id=?',updates)
+    db.execute('DELETE FROM sessions')
+    return len(updates)
+
 def totp_code(secret,step):
     key=base64.b32decode(secret,casefold=True)
     mac=hmac.new(key,struct.pack('>Q',step),hashlib.sha1).digest()
