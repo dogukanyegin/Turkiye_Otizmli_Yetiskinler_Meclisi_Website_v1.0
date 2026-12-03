@@ -7,7 +7,7 @@ import secrets
 from urllib.parse import quote
 from .app import Settings
 from .db import Store,iso_now
-from .security import hash_password,encrypt_totp
+from .security import hash_password,encrypt_totp,migrate_totp_storage
 
 
 def main():
@@ -18,9 +18,15 @@ def main():
     create.add_argument('--name',required=True)
     enroll=sub.add_parser('enroll-totp',help='Enroll a member in mandatory staff two-factor authentication')
     enroll.add_argument('--email',required=True)
+    sub.add_parser('migrate-totp',help='Convert legacy TOTP storage to AES-256-GCM')
     args=ap.parse_args()
     cfg=Settings()
     st=Store(cfg.db_path)
+    if args.cmd=='migrate-totp':
+        with st.tx(write=True) as db:
+            count=migrate_totp_storage(db,cfg.secret)
+        print(f'Migrated {count} TOTP records.')
+        return
     if args.cmd=='create-admin':
         password=getpass.getpass('New admin password (min 12 characters): ')
         confirm=getpass.getpass('Repeat password: ')
