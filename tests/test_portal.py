@@ -295,3 +295,35 @@ def test_totp_storage_migration():
         assert value.startswith('v2:') and decrypt_totp(value,key)==secret and step==17
     finally:
         db.close()
+
+
+def test_totp_key_rotation():
+    import sqlite3
+    import base64
+    import hashlib
+    from cryptography.fernet import Fernet
+    from assembly.security import encrypt_totp, decrypt_totp, rotate_totp_storage
+    old='fixture-old-secret'
+    new='fixture-new-secret-'+('x'*48)
+    secret='JBSWY3DPEHPK3PXP'
+    legacy=Fernet(base64.urlsafe_b64encode(hashlib.sha256(old.encode()).digest())).encrypt(secret.encode()).decode()
+    current=encrypt_totp(secret,old)
+    db=sqlite3.connect(':memory:')
+    try:
+        db.execute('CREATE TABLE members(id INTEGER PRIMARY KEY,totp_secret TEXT,last_totp_step INTEGER)')
+        db.execute('CREATE TABLE sessions(token TEXT)')
+        db.executemany('INSERT INTO members VALUES (?,?,?)',[(1,legacy,12),(2,current,13),(3,'bad',14)])
+        db.execute("INSERT INTO sessions VALUES ('test')")
+        with pytest.raises(ValueError):
+            rotate_totp_storage(db,old,new)
+        assert db.execute('SELECT totp_secret FROM members WHERE id=1').fetchone()[0]==legacy
+        assert db.execute('SELECT count(*) FROM sessions').fetchone()[0]==1
+        db.execute('DELETE FROM members WHERE id=3')
+        assert rotate_totp_storage(db,old,new)==2
+        for cipher,step in db.execute('SELECT totp_secret,last_totp_step FROM members ORDER BY id'):
+            assert decrypt_totp(cipher,new)==secret
+            assert decrypt_totp(cipher,old) is None
+            assert step in (12,13)
+        assert db.execute('SELECT count(*) FROM sessions').fetchone()[0]==0
+    finally:
+        db.close()
