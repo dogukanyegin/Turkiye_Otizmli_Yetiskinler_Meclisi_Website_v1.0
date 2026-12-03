@@ -7,7 +7,7 @@ import secrets
 from urllib.parse import quote
 from .app import Settings
 from .db import Store,iso_now
-from .security import hash_password,encrypt_totp,migrate_totp_storage
+from .security import hash_password,encrypt_totp,migrate_totp_storage,rotate_totp_storage
 
 
 def main():
@@ -19,9 +19,19 @@ def main():
     enroll=sub.add_parser('enroll-totp',help='Enroll a member in mandatory staff two-factor authentication')
     enroll.add_argument('--email',required=True)
     sub.add_parser('migrate-totp',help='Convert legacy TOTP storage to AES-256-GCM')
+    sub.add_parser('rotate-totp-key',help='Offline application-secret rotation; stop web workers first')
     args=ap.parse_args()
     cfg=Settings()
     st=Store(cfg.db_path)
+    if args.cmd=='rotate-totp-key':
+        old=os.environ.get('ASSEMBLY_SECRET','')
+        new=os.environ.get('ASSEMBLY_SECRET_NEXT','')
+        if not old or cfg.secret!=old:
+            raise SystemExit('Explicit current application secret required.')
+        with st.tx(write=True) as db:
+            count=rotate_totp_storage(db,old,new)
+        print(f'Re-encrypted {count} TOTP records; sessions revoked. Switch deployment to the next secret before restarting.')
+        return
     if args.cmd=='migrate-totp':
         with st.tx(write=True) as db:
             count=migrate_totp_storage(db,cfg.secret)

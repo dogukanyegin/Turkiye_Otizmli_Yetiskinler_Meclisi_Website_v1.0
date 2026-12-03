@@ -82,3 +82,7 @@ Komuttan çıkan TOTP anahtarı özel olarak üyeye aktarılır; yönetim paneli
 Önce `python -m pip install -r requirements-dev.txt`, ardından `python -m pytest -q`.
 
 Proje dosyaları: `assembly/app.py` (sunucu), `assembly/db.py` (veritabanı), `assembly/security.py` (güvenlik), `assembly/cli.py` (yönetici kurulum), `assembly/templates`, `assembly/static`, `tests`.
+
+## Offline application-secret rotation
+
+Stop all application workers and prevent concurrent database writes. Take a consistent, access-controlled database backup and retain the old secret separately until verification succeeds. Configure the current `ASSEMBLY_SECRET` and a fresh cryptographically random `ASSEMBLY_SECRET_NEXT` via the deployment secret manager (do not put values into command arguments or Git). Run `python -m assembly.cli rotate-totp-key` in the same environment against the production database. All TOTP records are decrypted first and re-encrypted with AES-256-GCM under the new derived key; existing sessions are revoked. Any undecipherable record aborts the database transaction. After successful commit, change `ASSEMBLY_SECRET` to the next value, remove `ASSEMBLY_SECRET_NEXT`, restart workers and test staff login before reopening traffic. If deployment fails, restore the consistent backup and previous secret together. This is a coordinated offline operation, not an online/atomic secret-manager update. To migrate legacy records without key rotation, run `python -m assembly.cli migrate-totp` with the current secret.
