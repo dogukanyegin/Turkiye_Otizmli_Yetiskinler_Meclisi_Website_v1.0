@@ -91,6 +91,18 @@ def decrypt_totp(cipher,app_secret):
         return Fernet(key).decrypt(cipher.encode()).decode()
     except (InvalidToken,InvalidTag,ValueError):return None
 
+def migrate_totp_storage(db,app_secret):
+    """Convert all legacy TOTP records inside the caller's write transaction."""
+    rows=db.execute("SELECT id,totp_secret FROM members WHERE totp_secret IS NOT NULL AND totp_secret NOT LIKE 'v2:%'").fetchall()
+    updates=[]
+    for member_id,cipher in rows:
+        secret=decrypt_totp(cipher,app_secret)
+        if not secret:
+            raise ValueError('Unable to decrypt every legacy TOTP record; migration aborted.')
+        updates.append((encrypt_totp(secret,app_secret),member_id))
+    db.executemany('UPDATE members SET totp_secret=? WHERE id=?',updates)
+    return len(updates)
+
 def totp_code(secret,step):
     key=base64.b32decode(secret,casefold=True)
     mac=hmac.new(key,struct.pack('>Q',step),hashlib.sha1).digest()
